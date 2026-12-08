@@ -1,0 +1,389 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TURBO BALL</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;overflow:hidden;background:#101827;color:white;font-family:Arial}
+canvas{display:block}
+#hud{position:absolute;top:15px;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:20px;background:#101827dd;padding:12px 24px;border-radius:14px;font-weight:bold}
+.score{font-size:27px}
+.blue{color:#36aaff}.orange{color:#ff913c}
+#timer{font-size:23px}
+#help{position:absolute;bottom:15px;left:15px;background:#101827dd;padding:12px;border-radius:10px;line-height:1.7;font-size:13px}
+#boost{position:absolute;bottom:20px;right:20px;text-align:center}
+#bar{width:140px;height:12px;background:#333;border-radius:10px;overflow:hidden}
+#fill{height:100%;width:100%;background:#00dcff}
+#overlay{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:#07101ddd;text-align:center;z-index:3}
+.panel{background:#17243a;padding:35px;border-radius:20px;width:min(400px,90%)}
+h1{font-size:42px;margin:5px}
+button{border:0;background:#009fff;color:white;padding:15px 32px;border-radius:10px;font-weight:bold;font-size:18px;cursor:pointer}
+#message{position:absolute;top:35%;width:100%;text-align:center;font-size:40px;font-weight:bold;pointer-events:none;text-shadow:0 3px 10px black}
+</style>
+</head>
+<body>
+
+<div id="hud">
+<span class="score blue" id="bs">0</span>
+<span class="blue">BLUE</span>
+<span id="timer">3:00</span>
+<span class="orange">ORANGE</span>
+<span class="score orange" id="os">0</span>
+</div>
+
+<div id="help">
+WASD / ARROWS: DRIVE<br>
+SPACE: JUMP<br>
+SHIFT: BOOST<br>
+R: RESET CAR
+</div>
+
+<div id="boost">
+BOOST
+<div id="bar"><div id="fill"></div></div>
+</div>
+
+<div id="message"></div>
+
+<div id="overlay">
+<div class="panel">
+<h1>⚽ TURBO BALL</h1>
+<p>3v3 CAR SOCCER</p>
+<p>Drive. Jump. Boost. SCORE!</p>
+<p>Defeat the orange team!</p>
+<button id="start">PLAY MATCH</button>
+</div>
+</div>
+
+<script type="module">
+import * as THREE from
+'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
+
+const scene=new THREE.Scene();
+scene.background=new THREE.Color(0x101b2b);
+scene.fog=new THREE.Fog(0x101b2b,40,100);
+
+const camera=new THREE.PerspectiveCamera(70,innerWidth/innerHeight,.1,150);
+const renderer=new THREE.WebGLRenderer({antialias:false});
+renderer.setSize(innerWidth,innerHeight);
+renderer.setPixelRatio(Math.min(devicePixelRatio,1.5));
+document.body.appendChild(renderer.domElement);
+
+scene.add(new THREE.HemisphereLight(0xffffff,0x344455,2));
+const light=new THREE.DirectionalLight(0xffffff,1.5);
+light.position.set(-10,20,10);
+scene.add(light);
+
+const material=c=>new THREE.MeshStandardMaterial({color:c,roughness:.8});
+const blueMat=material(0x078cff);
+const orangeMat=material(0xff7822);
+const blackMat=material(0x17202b);
+const whiteMat=material(0xffffff);
+
+function box(w,h,d,mat,x,y,z){
+ const m=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),mat);
+ m.position.set(x,y,z);
+ scene.add(m);
+ return m;
+}
+
+// ARENA
+box(48,.5,32,material(0x236b43),0,-.4,0);
+box(48,2,.5,material(0x263b51),0,.6,-16);
+box(48,2,.5,material(0x263b51),0,.6,16);
+box(.5,2,32,material(0x263b51),-24,.6,0);
+box(.5,2,32,material(0x263b51),24,.6,0);
+box(.12,.02,32,whiteMat,0,-.12,0);
+
+const circle=new THREE.Mesh(
+ new THREE.TorusGeometry(4,.09,8,48),whiteMat
+);
+circle.rotation.x=Math.PI/2;
+circle.position.y=-.12;
+scene.add(circle);
+
+// GOAL MARKERS
+for(const x of [-24,24]){
+ for(const z of [-5,5]){
+  box(.5,3,.5,x<0?blueMat:orangeMat,x,.9,z);
+ }
+}
+
+// BALL
+const ball=new THREE.Mesh(
+ new THREE.SphereGeometry(.85,20,16),whiteMat
+);
+scene.add(ball);
+const stripe=new THREE.Mesh(
+ new THREE.TorusGeometry(.85,.035,5,24),
+ material(0x333333)
+);
+stripe.rotation.x=Math.PI/2;
+ball.add(stripe);
+
+let ballVel=new THREE.Vector3();
+let ballYVel=0;
+
+function makeCar(mat,x,z,team,player=false){
+ const g=new THREE.Group();
+
+ const body=new THREE.Mesh(
+  new THREE.BoxGeometry(1.8,.65,3),mat
+ );
+ body.position.y=.55;
+ g.add(body);
+
+ const cabin=new THREE.Mesh(
+  new THREE.BoxGeometry(1.25,.6,1.4),blackMat
+ );
+ cabin.position.set(0,1.05,-.1);
+ g.add(cabin);
+
+ for(const sx of [-1,1]){
+  for(const sz of [-1,1]){
+   const wheel=new THREE.Mesh(
+    new THREE.BoxGeometry(.35,.55,.75),blackMat
+   );
+   wheel.position.set(sx*.95,.35,sz*.9);
+   g.add(wheel);
+  }
+ }
+
+ g.position.set(x,0,z);
+ scene.add(g);
+
+ return {
+  g,team,player,
+  vel:new THREE.Vector3(),
+  yaw:team==='blue'?0:Math.PI,
+  boost:100,
+  jump:0,
+  jumpVel:0,
+  grounded:true
+ };
+}
+
+const cars=[
+ makeCar(blueMat,-10,0,'blue',true),
+ makeCar(blueMat,-12,-5,'blue'),
+ makeCar(blueMat,-12,5,'blue'),
+ makeCar(orangeMat,12,0,'orange'),
+ makeCar(orangeMat,12,-5,'orange'),
+ makeCar(orangeMat,12,5,'orange')
+];
+
+const player=cars[0];
+let keys={};
+let running=false;
+let time=180;
+let blueScore=0,orangeScore=0;
+let messageTime=0;
+
+addEventListener('keydown',e=>{
+ keys[e.code]=true;
+ if(e.code==='Space')e.preventDefault();
+ if(e.code==='KeyR')resetPlayer();
+});
+addEventListener('keyup',e=>keys[e.code]=false);
+
+function clamp(v,a,b){return Math.max(a,Math.min(b,v));}
+
+function resetPlayer(){
+ player.g.position.set(-10,0,0);
+ player.vel.set(0,0,0);
+ player.yaw=0;
+ player.jump=0;
+ player.jumpVel=0;
+}
+
+function resetPositions(){
+ cars.forEach((c,i)=>{
+  const side=c.team==='blue'?-1:1;
+  c.g.position.set(side*(10+(i%3)*2),0,(i%3-1)*5);
+  c.vel.set(0,0,0);
+  c.yaw=c.team==='blue'?0:Math.PI;
+  c.jump=0;c.jumpVel=0;c.grounded=true;
+ });
+ ball.position.set(0,1,0);
+ ballVel.set(0,0,0);
+ ballYVel=0;
+}
+
+function drive(c,dt,f,t,boost){
+ c.yaw-=t*dt*(2.3+Math.min(c.vel.length()*.16,2));
+ const dir=new THREE.Vector3(-Math.sin(c.yaw),0,-Math.cos(c.yaw));
+ const usingBoost=boost&&c.boost>0&&f>0;
+ c.vel.addScaledVector(dir,f*(usingBoost?27:17)*dt);
+ c.vel.multiplyScalar(Math.pow(.985,dt*60));
+ const max=usingBoost?25:14;
+ if(c.vel.length()>max)c.vel.setLength(max);
+ if(usingBoost)c.boost=Math.max(0,c.boost-28*dt);
+ else c.boost=Math.min(100,c.boost+9*dt);
+ c.g.position.addScaledVector(c.vel,dt);
+ c.g.position.x=clamp(c.g.position.x,-22,22);
+ c.g.position.z=clamp(c.g.position.z,-14,14);
+ c.g.rotation.y=c.yaw;
+
+ c.jump+=c.jumpVel*dt;
+ c.jumpVel-=22*dt;
+ if(c.jump<0){c.jump=0;c.jumpVel=0;c.grounded=true;}
+ c.g.position.y=c.jump;
+}
+
+function botDrive(c,dt){
+ const p=c.g.position;
+ let tx=ball.position.x,tz=ball.position.z;
+ const index=cars.indexOf(c);
+ if(index%3===1)tz-=3;
+ if(index%3===2)tz+=3;
+
+ // Defend own side if the ball approaches
+ if(c.team==='blue'&&tx>12)tx=8;
+ if(c.team==='orange'&&tx< -12)tx=-8;
+
+ const dx=tx-p.x,dz=tz-p.z;
+ const desired=Math.atan2(-dx,-dz);
+ let diff=desired-c.yaw;
+ while(diff>Math.PI)diff-=Math.PI*2;
+ while(diff< -Math.PI)diff+=Math.PI*2;
+ drive(c,dt,Math.abs(diff)>2.3?-.3:1,
+  clamp(diff*2,-1,1),false);
+}
+
+function hitBall(c){
+ const p=c.g.position;
+ const dx=ball.position.x-p.x;
+ const dz=ball.position.z-p.z;
+ const dy=ball.position.y-(p.y+.8);
+ const dist=Math.sqrt(dx*dx+dz*dz+dy*dy);
+ if(dist<1.85){
+  const dir=new THREE.Vector3(dx,0,dz);
+  if(dir.length()<.01)dir.set(1,0,0);
+  dir.normalize();
+  ballVel.addScaledVector(dir,Math.max(5,c.vel.length()*1.1+5));
+  ballYVel=Math.max(ballYVel,Math.max(1,dy*3+2));
+  ball.position.addScaledVector(dir,1.85-dist);
+ }
+}
+
+function goal(team){
+ if(team==='blue')blueScore++;
+ else orangeScore++;
+ document.getElementById('bs').textContent=blueScore;
+ document.getElementById('os').textContent=orangeScore;
+ const msg=document.getElementById('message');
+ msg.textContent=team.toUpperCase()+' SCORES!';
+ messageTime=2;
+ resetPositions();
+}
+
+function updateBall(dt){
+ ball.position.addScaledVector(ballVel,dt);
+ ballYVel-=16*dt;
+ ball.position.y+=ballYVel*dt;
+
+ if(ball.position.y<.85){
+  ball.position.y=.85;
+  ballYVel=Math.abs(ballYVel)*.65;
+  if(ballYVel<1)ballYVel=0;
+ }
+
+ ballVel.multiplyScalar(Math.pow(.992,dt*60));
+
+ if(Math.abs(ball.position.z)>15.1){
+  ball.position.z=clamp(ball.position.z,-15.1,15.1);
+  ballVel.z*=-.7;
+ }
+
+ if(Math.abs(ball.position.x)>23.2){
+  if(Math.abs(ball.position.z)<4.8){
+   goal(ball.position.x>0?'blue':'orange');
+   return;
+  }
+  ball.position.x=clamp(ball.position.x,-23.2,23.2);
+  ballVel.x*=-.7;
+ }
+
+ ball.rotation.x+=ballVel.z*dt;
+ ball.rotation.z-=ballVel.x*dt;
+}
+
+function updatePlayer(dt){
+ let f=0,t=0;
+ if(keys.KeyW||keys.ArrowUp)f=1;
+ if(keys.KeyS||keys.ArrowDown)f=-.65;
+ if(keys.KeyA||keys.ArrowLeft)t=1;
+ if(keys.KeyD||keys.ArrowRight)t=-1;
+ drive(player,dt,f,t,keys.ShiftLeft||keys.ShiftRight);
+ if(keys.Space&&player.grounded){
+  player.jumpVel=9;
+  player.grounded=false;
+ }
+}
+
+const clock=new THREE.Clock();
+const camPos=new THREE.Vector3();
+const look=new THREE.Vector3();
+
+function animate(){
+ requestAnimationFrame(animate);
+ const dt=Math.min(clock.getDelta(),.04);
+
+ if(running){
+  time=Math.max(0,time-dt);
+  document.getElementById('timer').textContent=
+   Math.floor(time/60)+':'+String(Math.floor(time%60)).padStart(2,'0');
+
+  updatePlayer(dt);
+  cars.slice(1).forEach(c=>botDrive(c,dt));
+  updateBall(dt);
+  cars.forEach(hitBall);
+
+  if(messageTime>0){
+   messageTime-=dt;
+   if(messageTime<=0)document.getElementById('message').textContent='';
+  }
+
+  if(time===0){
+   running=false;
+   document.getElementById('message').textContent=
+    blueScore>orangeScore?'BLUE WINS!':
+    orangeScore>blueScore?'ORANGE WINS!':'DRAW!';
+  }
+ }
+
+ const dir=new THREE.Vector3(-Math.sin(player.yaw),0,-Math.cos(player.yaw));
+ camPos.copy(player.g.position).addScaledVector(dir,-9);
+ camPos.y+=5.5;
+ camera.position.lerp(camPos,1-Math.pow(.001,dt));
+ look.copy(player.g.position);
+ look.y+=1;
+ camera.lookAt(look);
+
+ document.getElementById('fill').style.width=player.boost+'%';
+ renderer.render(scene,camera);
+}
+
+document.getElementById('start').onclick=()=>{
+ document.getElementById('overlay').style.display='none';
+ blueScore=0;orangeScore=0;time=180;
+ document.getElementById('bs').textContent='0';
+ document.getElementById('os').textContent='0';
+ document.getElementById('message').textContent='';
+ resetPositions();
+ running=true;
+};
+
+addEventListener('resize',()=>{
+ camera.aspect=innerWidth/innerHeight;
+ camera.updateProjectionMatrix();
+ renderer.setSize(innerWidth,innerHeight);
+});
+
+animate();
+</script>
+</body>
+</html>
